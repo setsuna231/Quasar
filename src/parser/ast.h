@@ -34,6 +34,8 @@ typedef enum
     AST_FUNC_CALL,
     AST_ARRAY_LITERAL,
     AST_ARRAY_ACCESS,
+    AST_STRUCT_DEF,
+    AST_MEMBER_ACCESS
 } ASTNodeType;
 
 typedef enum
@@ -234,6 +236,21 @@ typedef struct ASTNode
             Type *element_type;
         } array_access;
 
+        // Struct literal
+        struct
+        {
+            char *name;
+            Type *type; // The TYPE_STRUCT type
+        } struct_def;
+
+        // Struct access (e.g., st.x)
+        struct
+        {
+            struct ASTNode *base;
+            char *field_name;
+            Type *field_type;
+        } member_access;
+
     } data;
 } ASTNode;
 
@@ -268,6 +285,8 @@ ASTNode *make_func_call(const char *name);
 ASTNode *make_array_literal(void);
 void array_literal_add(ASTNode *literal, ASTNode *element);
 ASTNode *make_array_access(ASTNode *array, ASTNode *index, Type *element_type);
+ASTNode *make_struct_def(const char *name, Type *type);
+ASTNode *make_member_access(ASTNode *base, const char *field_name, Type *field_type);
 
 void func_def_add_param(ASTNode *func_def, const char *param_name, Type *param_type);
 void func_call_add_arg(ASTNode *func_call, ASTNode *arg);

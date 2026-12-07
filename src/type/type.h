@@ -16,8 +16,15 @@ typedef enum
 typedef enum
 {
     TYPE_PRIMITIVE,
-    TYPE_ARRAY
+    TYPE_ARRAY,
+    TYPE_STRUCT
 } TypeKind;
+
+typedef struct
+{
+    char *name;
+    struct Type *type;
+} StructField;
 
 typedef struct Type
 {
@@ -30,11 +37,22 @@ typedef struct Type
             struct Type *element;
             int size;
         } array;
+        struct
+        {
+            char *name;
+            StructField *fields;
+            int field_count;
+            int field_capacity;
+        } struct_def;
     } as;
 } Type;
 
 Type *type_primitive(VarType prim);
 Type *type_array(Type *element, int size);
+Type *type_struct(const char *name);
+Type *type_struct_get_field(Type *struct_type, const char *field_name);
+void type_struct_add_field(Type *struct_type, const char *name, Type *field_type);
+Type *type_struct(const char *name);
 
 bool type_is_primitive(Type *t, VarType prim);
 bool type_equal(Type *a, Type *b);

@@ -524,6 +524,31 @@ ASTNode *make_array_access(ASTNode *array, ASTNode *index, Type *element_type)
     return node;
 }
 
+// for structs
+ASTNode *make_struct_def(const char *name, Type *type)
+{
+    ASTNode *node = malloc(sizeof(ASTNode));
+    if (!node)
+        return NULL;
+    node->type = AST_STRUCT_DEF;
+    node->data.struct_def.name = strdup(name);
+    node->data.struct_def.type = type;
+    return node;
+}
+
+ASTNode *make_member_access(ASTNode *base, const char *field_name, Type *field_type)
+{
+    ASTNode *node = malloc(sizeof(ASTNode));
+    if (!node)
+        return NULL;
+    node->type = AST_MEMBER_ACCESS;
+    node->varType = field_type;
+    node->data.member_access.base = base;
+    node->data.member_access.field_name = strdup(field_name);
+    node->data.member_access.field_type = field_type;
+    return node;
+}
+
 void free_ast(ASTNode *node)
 {
     if (!node)
@@ -652,6 +677,13 @@ void free_ast(ASTNode *node)
     case AST_ARRAY_ACCESS:
         free_ast(node->data.array_access.array);
         free_ast(node->data.array_access.index);
+        break;
+    case AST_STRUCT_DEF:
+        free(node->data.struct_def.name);
+        break;
+    case AST_MEMBER_ACCESS:
+        free_ast(node->data.member_access.base);
+        free(node->data.member_access.field_name);
         break;
     default:
         break;

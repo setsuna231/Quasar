@@ -24,6 +24,8 @@ void symtab_add(const char *name, Type *type);
 Type *symtab_lookup_type(const char *name);
 bool symtab_has(const char *name);
 Symbol *symtab_find(const char *name);
+void symtab_add_type(const char *name, Type *type);
+Type *symtab_lookup_type_name(const char *name);
 
 void symtab_add_func(const char *name, Type *return_type, Type **param_types, int param_count);
 FuncInfo *symtab_lookup_func(const char *name);

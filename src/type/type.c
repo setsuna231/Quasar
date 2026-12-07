@@ -1,6 +1,7 @@
 #include "type/type.h"
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 
 static Type prim_int = {.kind = TYPE_PRIMITIVE, .as.primitive = TYPE_INT};
 static Type prim_float = {.kind = TYPE_PRIMITIVE, .as.primitive = TYPE_FLOAT};
@@ -123,8 +124,47 @@ const char *type_to_c_string(Type *t)
     }
     if (t->kind == TYPE_ARRAY)
     {
-        // array declarations handled separately in codegen
         return type_to_c_string(t->as.array.element);
     }
+    if (t->kind == TYPE_STRUCT)
+    {
+        return t->as.struct_def.name;
+    }
     return "void*";
+}
+
+Type *type_struct(const char *name)
+{
+    Type *t = malloc(sizeof(Type));
+    t->kind = TYPE_STRUCT;
+    t->as.struct_def.name = strdup(name);
+    t->as.struct_def.field_capacity = 4;
+    t->as.struct_def.field_count = 0;
+    t->as.struct_def.fields = malloc(sizeof(StructField) * t->as.struct_def.field_capacity);
+    return t;
+}
+
+void type_struct_add_field(Type *struct_type, const char *name, Type *field_type)
+{
+    if (struct_type->as.struct_def.field_count >= struct_type->as.struct_def.field_capacity)
+    {
+        struct_type->as.struct_def.field_capacity *= 2;
+        struct_type->as.struct_def.fields = realloc(struct_type->as.struct_def.fields,
+                                                    sizeof(StructField) * struct_type->as.struct_def.field_capacity);
+    }
+    int i = struct_type->as.struct_def.field_count++;
+    struct_type->as.struct_def.fields[i].name = strdup(name);
+    struct_type->as.struct_def.fields[i].type = field_type;
+}
+
+Type *type_struct_get_field(Type *struct_type, const char *field_name)
+{
+    for (int i = 0; i < struct_type->as.struct_def.field_count; i++)
+    {
+        if (strcmp(struct_type->as.struct_def.fields[i].name, field_name) == 0)
+        {
+            return struct_type->as.struct_def.fields[i].type;
+        }
+    }
+    return NULL;
 }

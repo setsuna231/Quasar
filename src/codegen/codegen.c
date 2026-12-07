@@ -99,6 +99,8 @@ static Type *infer_type(ASTNode *node)
     case AST_ARRAY_LITERAL:
         return type_primitive(TYPE_INT);
 
+    case AST_MEMBER_ACCESS:
+        return node->data.member_access.field_type;
     default:
         return type_primitive(TYPE_INT);
     }
@@ -185,6 +187,24 @@ void generate_code(ASTNode *program, FILE *out)
     /* Runtime helpers */
     emit_runtime_helpers(out);
 
+    /* Struct definitions */
+    for (int i = 0; i < program->data.program.count; i++)
+    {
+        ASTNode *stmt = program->data.program.statements[i];
+        if (stmt->type == AST_STRUCT_DEF)
+        {
+            Type *st = stmt->data.struct_def.type;
+            fprintf(out, "typedef struct %s {\n", st->as.struct_def.name);
+            for (int j = 0; j < st->as.struct_def.field_count; j++)
+            {
+                fprintf(out, "  %s %s;\n",
+                        type_to_c_string(st->as.struct_def.fields[j].type),
+                        st->as.struct_def.fields[j].name);
+            }
+            fprintf(out, "} %s;\n\n", st->as.struct_def.name);
+        }
+    }
+
     /* Function prototypes */
     for (int i = 0; i < program->data.program.count; i++)
     {
@@ -219,11 +239,11 @@ void generate_code(ASTNode *program, FILE *out)
     /* Main function */
     fprintf(out, "int main(void) {\n");
 
-    // Emit top-level statements (skip function definitions)
+    // Emit top-level statements (skip function definitions and struct definitions)
     for (int i = 0; i < program->data.program.count; i++)
     {
         ASTNode *stmt = program->data.program.statements[i];
-        if (stmt->type != AST_FUNC_DEF)
+        if (stmt->type != AST_FUNC_DEF && stmt->type != AST_STRUCT_DEF) // <-- Add the struct check here
         {
             emit_statement(stmt, out, 1);
         }
@@ -317,6 +337,16 @@ static void emit_statement(ASTNode *node, FILE *out, int indent_level)
             {
                 fprintf(out, " = ");
                 emit_expression(node->data.let.init, out);
+            }
+            fprintf(out, ";\n");
+        }
+        if (node->data.let.vartype->kind == TYPE_STRUCT)
+        {
+            fprintf(out, "%s %s", type_to_c_string(node->data.let.vartype), node->data.let.name);
+            if (node->data.let.init)
+            {
+                fprintf(out, " = ");
+                emit_expression(node->data.let.init, out); // Will emit {1, 2}
             }
             fprintf(out, ";\n");
         }
@@ -917,6 +947,12 @@ static void emit_expression(ASTNode *node, FILE *out)
         fprintf(out, "[");
         emit_expression(node->data.array_access.index, out);
         fprintf(out, "]");
+        break;
+    }
+    case AST_MEMBER_ACCESS:
+    {
+        emit_expression(node->data.member_access.base, out);
+        fprintf(out, ".%s", node->data.member_access.field_name);
         break;
     }
 

@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Nothing yet.
 
+## [v1.2.0] - 2026-12-07
+### Added
+- `struct` keyword for user-defined composite types.
+- Struct literals for initialization (e.g., `Point p = {1, 2};`).
+- Nested structs and nested struct initialization.
+- Member access operator (`.`) for reading and writing struct fields.
+- Semantic checks: duplicate structs, duplicate fields, unknown types, missing fields, invalid member access.
+### Fixed
+- Parser error recovery cascades when encountering invalid statements.
+- Removed deprecated 150-line statement parsing block to unify assignment/expression logic.
+
 ## [v1.1.0] - 2026-09-18
 ### Added
 - Fixed-size arrays: `let arr : int[10];`

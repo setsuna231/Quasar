@@ -113,3 +113,24 @@ FuncInfo *symtab_lookup_func(const char *name)
     }
     return NULL;
 }
+
+#define MAX_TYPES 256
+static Type *type_table[MAX_TYPES];
+static char type_names[MAX_TYPES][64];
+static int type_count = 0;
+
+void symtab_add_type(const char *name, Type *type)
+{
+    strncpy(type_names[type_count], name, 63);
+    type_table[type_count++] = type;
+}
+
+Type *symtab_lookup_type_name(const char *name)
+{
+    for (int i = 0; i < type_count; i++)
+    {
+        if (strcmp(type_names[i], name) == 0)
+            return type_table[i];
+    }
+    return NULL;
+}

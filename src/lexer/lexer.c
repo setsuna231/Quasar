@@ -69,6 +69,8 @@ static QTokenType check_keyword(const char *word)
         return QTOKEN_FUNC;
     if (strcmp(word, "void") == 0)
         return QTOKEN_TYPE_VOID;
+    if (strcmp(word, "struct") == 0)
+        return QTOKEN_STRUCT;
     return QTOKEN_UNKNOWN; // not a keyword, to identify err
 }
 
@@ -633,6 +635,12 @@ Token get_next_token(const char *source, int *pos)
         {
             // bitwise | not yet supported
             Token t = {.type = QTOKEN_UNKNOWN, .value = 0, .str = NULL};
+            return t;
+        }
+    case '.':
+        (*pos)++;
+        {
+            Token t = {.type = QTOKEN_DOT, .value = 0, .str = NULL};
             return t;
         }
     }

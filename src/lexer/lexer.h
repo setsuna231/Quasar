@@ -76,6 +76,8 @@ typedef enum
     QTOKEN_FUNC,        // for func
     QTOKEN_ARROW,       // for ->
     QTOKEN_TYPE_VOID,   // for void
+    QTOKEN_STRUCT,
+    QTOKEN_DOT,
     QTOKEN_UNKNOWN
 } QTokenType;
 

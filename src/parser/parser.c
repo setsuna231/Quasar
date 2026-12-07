@@ -42,6 +42,7 @@ static ASTNode *parse_return_statement(void);
 static ASTNode *parse_fallthrough_statement(void);
 static ASTNode *parse_func_def(void);
 static ASTNode *parse_func_call(const char *name);
+static ASTNode *parse_struct_def(void);
 
 static Type *expr_type(ASTNode *node);
 static void build_print_format(ASTNode *print_node);
@@ -136,7 +137,8 @@ static Type *infer_type(ASTNode *node)
         return node->data.array_access.element_type;
     case AST_ARRAY_LITERAL:
         return type_primitive(TYPE_INT);
-
+    case AST_MEMBER_ACCESS:
+        return node->data.member_access.field_type;
     default:
         return type_primitive(TYPE_INT);
     }
@@ -281,6 +283,8 @@ static Type *expr_type(ASTNode *node)
     case AST_UNARY:
     case AST_ARRAY_ACCESS:
         return infer_type(node);
+    case AST_MEMBER_ACCESS:
+        return node->data.member_access.field_type;
     default:
         return infer_type(node);
     }
@@ -415,6 +419,10 @@ const char *token_name(QTokenType type)
         return "'->'";
     case QTOKEN_TYPE_VOID:
         return "'void'";
+    case QTOKEN_STRUCT:
+        return "'struct'";
+    case QTOKEN_DOT:
+        return "'.'";
     default:
         return "???";
     }
@@ -534,13 +542,16 @@ static bool expect(QTokenType type, const char *context)
 
 static bool check_assignment_op(BinaryOp op, ASTNode *left, ASTNode *right)
 {
-    if (left->type != AST_VARIABLE)
+    // Allow variables, array elements, and struct fields on the left
+    if (left->type != AST_VARIABLE && left->type != AST_ARRAY_ACCESS && left->type != AST_MEMBER_ACCESS)
     {
-        ERROR_AT("left side of assignment must be a variable\n");
+        ERROR_AT("left side of assignment must be a variable, array element, or struct field\n");
         parse_errors++;
         return false;
     }
-    Type *left_type = symtab_lookup_type(left->data.varName);
+
+    // Use expr_type to get the type of the LHS (it handles all three cases!)
+    Type *left_type = expr_type(left);
     Type *right_type = expr_type(right);
 
     if (op != OP_ASSIGN)
@@ -572,6 +583,7 @@ static bool check_assignment_op(BinaryOp op, ASTNode *left, ASTNode *right)
         default:
             return false;
         }
+
         if (!valid_binary_types(left_type, right_type, inner_op))
         {
             ERROR_AT("invalid operand types for compound assignment\n");
@@ -795,6 +807,42 @@ static ASTNode *parse_postfix(void)
                 return NULL;
             }
             node = make_array_access(node, index, sym->type->as.array.element);
+        }
+        else if (g_current.type == QTOKEN_DOT)
+        {
+            advance(); // consume '.'
+            if (g_current.type != QTOKEN_IDENTIFIER)
+            {
+                ERROR_AT("expected field name after '.'\n");
+                parse_errors++;
+                free_ast(node);
+                return NULL;
+            }
+            char *fname = strdup(g_current.str);
+            advance();
+
+            if (node->varType && node->varType->kind == TYPE_STRUCT)
+            {
+                Type *ftype = type_struct_get_field(node->varType, fname);
+                if (!ftype)
+                {
+                    ERROR_AT("struct has no field '%s'\n", fname);
+                    parse_errors++;
+                    free(fname);
+                    free_ast(node);
+                    return NULL;
+                }
+                node = make_member_access(node, fname, ftype);
+            }
+            else
+            {
+                ERROR_AT("cannot access field of non-struct type\n");
+                parse_errors++;
+                free(fname);
+                free_ast(node);
+                return NULL;
+            }
+            free(fname);
         }
         else
         {
@@ -1219,6 +1267,10 @@ static ASTNode *parse_block(void)
 
 static ASTNode *parse_primary(void)
 {
+    if (g_current.type == QTOKEN_LBRACE)
+    {
+        return parse_array_literal();
+    }
     if (g_current.type == QTOKEN_INTEGER)
     {
         int val = g_current.value;
@@ -1383,40 +1435,6 @@ static ASTNode *parse_primary(void)
     ERROR_AT("expected expression, but got %s\n", token_name(g_current.type));
     parse_errors++;
     return NULL;
-}
-
-static ASTNode *parse_assignment(char *name)
-{
-    // name is the variable being assigned (already consumed from the token)
-    if (!expect(QTOKEN_EQUALS, "expected '=' in assignment"))
-    {
-        return NULL;
-    }
-    ASTNode *value = parse_expression();
-    if (!value)
-    {
-        return NULL;
-    }
-    if (!expect(QTOKEN_SEMICOLON, "expected ';' after assignment"))
-    {
-        free_ast(value);
-        return NULL;
-    }
-
-    // Type check the new value
-    Type *var_type = symtab_lookup_type(name);
-    Type *val_type = expr_type(value);
-    if (!compatible_assignment(var_type, val_type))
-    {
-        ERROR_AT("type mismatch in assignment to '%s' - expected %s but got %s\n",
-                 name, type_to_string(var_type), type_to_string(val_type));
-        parse_errors++;
-        free(name);
-        free_ast(value);
-        return NULL;
-    }
-
-    return make_assign(name, value);
 }
 
 static ASTNode *parse_print_statement(void)
@@ -1715,14 +1733,15 @@ static ASTNode *parse_match_statement(void)
 
 static ASTNode *parse_single_let(void)
 {
-    // Expect variable name (no advance – 'let' was already consumed)
+    // 1. Parse variable name
     if (g_current.type != QTOKEN_IDENTIFIER)
     {
         ERROR_AT("expected variable name after 'let'\n");
+        parse_errors++;
         return NULL;
     }
     char *name = strdup(g_current.str);
-    advance(); // consume identifier
+    advance();
 
     if (!expect(QTOKEN_COLON, "expected ':' after variable name"))
     {
@@ -1730,14 +1749,47 @@ static ASTNode *parse_single_let(void)
         return NULL;
     }
 
-    // Expect a type keyword
-    Type *type;
+    // 2. Parse the type
+    Type *type = NULL;
+    bool is_array = false;
+    Type *elem_type = NULL;
+    int array_size = 0;
+
     if (g_current.type == QTOKEN_TYPE_INT || g_current.type == QTOKEN_TYPE_FLOAT ||
         g_current.type == QTOKEN_TYPE_STRING || g_current.type == QTOKEN_TYPE_CHAR ||
         g_current.type == QTOKEN_TYPE_BOOL)
     {
         type = token_to_type(g_current.type);
         advance();
+    }
+    else if (g_current.type == QTOKEN_IDENTIFIER)
+    {
+        // NEW: Check if it's a user-defined struct type
+        char *type_name = strdup(g_current.str);
+        Type *struct_type = symtab_lookup_type_name(type_name);
+        if (struct_type)
+        {
+            type = struct_type;
+            advance();
+        }
+        else
+        {
+            ERROR_AT("unknown type '%s'\n", type_name);
+            parse_errors++;
+            free(type_name);
+            free(name);
+
+            while (g_current.type != QTOKEN_SEMICOLON && g_current.type != QTOKEN_EOF)
+            {
+                advance();
+            }
+            if (g_current.type == QTOKEN_SEMICOLON)
+            {
+                advance();
+            }
+            return NULL;
+        }
+        free(type_name);
     }
     else
     {
@@ -1746,10 +1798,7 @@ static ASTNode *parse_single_let(void)
         return NULL;
     }
 
-    // Array type: type[size]
-    bool is_array = false;
-    Type *elem_type = NULL;
-    int array_size = 0;
+    // 3. Check for array brackets (if it's not a struct)
     if (g_current.type == QTOKEN_LBRACKET)
     {
         advance();
@@ -1769,7 +1818,7 @@ static ASTNode *parse_single_let(void)
         }
         is_array = true;
         elem_type = type;
-        type = NULL; // actual stored type will be built later
+        // We'll construct the array type later
     }
 
     if (!expect(QTOKEN_EQUALS, "expected '=' in let statement"))
@@ -1778,7 +1827,9 @@ static ASTNode *parse_single_let(void)
         return NULL;
     }
 
+    // 4. Parse the initializer
     ASTNode *init = NULL;
+
     if (is_array)
     {
         init = parse_array_literal();
@@ -1799,8 +1850,49 @@ static ASTNode *parse_single_let(void)
         symtab_add(name, arr_type);
         return make_let(name, arr_type, init);
     }
+    else if (type->kind == TYPE_STRUCT)
+    {
+        // NEW: Parse struct initializer { val1, val2 }
+        if (!expect(QTOKEN_LBRACE, "expected '{' for struct initializer"))
+        {
+            free(name);
+            return NULL;
+        }
+
+        init = make_array_literal(); // We reuse the array literal node for structs!
+
+        if (g_current.type != QTOKEN_RBRACE)
+        {
+            while (1)
+            {
+                ASTNode *element = parse_expression();
+                if (!element)
+                {
+                    free_ast(init);
+                    free(name);
+                    return NULL;
+                }
+                array_literal_add(init, element);
+                if (g_current.type == QTOKEN_COMMA)
+                    advance();
+                else
+                    break;
+            }
+        }
+
+        if (!expect(QTOKEN_RBRACE, "expected '}' after struct initializer"))
+        {
+            free_ast(init);
+            free(name);
+            return NULL;
+        }
+
+        symtab_add(name, type);
+        return make_let(name, type, init);
+    }
     else
     {
+        // Normal expression initializer
         init = parse_expression();
         if (!init)
         {
@@ -2342,239 +2434,6 @@ static ASTNode *parse_statement(void)
         return parse_print_statement();
     case QTOKEN_LET:
         return parse_let_statement();
-    case QTOKEN_IDENTIFIER:
-    {
-        char *name = strdup(g_current.str);
-        advance(); // consume identifier
-
-        // for standalone funcs
-        if (g_current.type == QTOKEN_LPAREN)
-        {
-            ASTNode *call = parse_func_call(name);
-            free(name);
-            if (!call)
-                return NULL;
-            if (!expect(QTOKEN_SEMICOLON, "expected ';' after function call"))
-            {
-                free_ast(call);
-                return NULL;
-            }
-            return make_expr_statement(call);
-        }
-
-        // Array access at statement level
-        if (g_current.type == QTOKEN_LBRACKET)
-        {
-            Type *vt = symtab_lookup_type(name);
-            ASTNode *base = make_variable(name, vt);
-            free(name);
-            if (!base)
-                return NULL;
-
-            advance(); // consume '['
-            ASTNode *idx = parse_expression();
-            if (!idx)
-            {
-                free_ast(base);
-                return NULL;
-            }
-            Type *idx_type = expr_type(idx);
-            if (!type_is_primitive(idx_type, TYPE_INT))
-            {
-                ERROR_AT("array index must be an integer, got %s\n",
-                         type_to_string(idx_type));
-                parse_errors++;
-                free_ast(idx);
-                free_ast(base);
-                return NULL;
-            }
-            if (!expect(QTOKEN_RBRACKET, "expected ']' after index"))
-            {
-                free_ast(idx);
-                free_ast(base);
-                return NULL;
-            }
-
-            Symbol *sym = symtab_find(base->data.varName);
-            if (!sym || !sym->type || sym->type->kind != TYPE_ARRAY)
-            {
-                ERROR_AT("indexing non-array variable '%s'\n", base->data.varName);
-                parse_errors++;
-                free_ast(idx);
-                free_ast(base);
-                return NULL;
-            }
-
-            ASTNode *access = make_array_access(base, idx, sym->type->as.array.element);
-
-            // If followed by '=', it's an assignment to an array element
-            if (g_current.type == QTOKEN_EQUALS)
-            {
-                advance();
-                ASTNode *rhs = parse_expression();
-                if (!rhs)
-                {
-                    free_ast(access);
-                    return NULL;
-                }
-                ASTNode *assign = make_binary(OP_ASSIGN, access, rhs);
-                if (!assign)
-                {
-                    free_ast(access);
-                    free_ast(rhs);
-                    return NULL;
-                }
-                if (!expect(QTOKEN_SEMICOLON, "expected ';' after assignment"))
-                {
-                    free_ast(assign);
-                    return NULL;
-                }
-                return make_expr_statement(assign);
-            }
-
-            if (!expect(QTOKEN_SEMICOLON, "expected ';' after expression"))
-            {
-                free_ast(access);
-                return NULL;
-            }
-            return make_expr_statement(access);
-        }
-
-        // Check for compound assignment tokens first
-        BinaryOp compound_op;
-        bool is_compound = false;
-        switch (g_current.type)
-        {
-        case QTOKEN_PLUS_EQ:
-            compound_op = OP_ADD_ASSIGN;
-            is_compound = true;
-            break;
-        case QTOKEN_MINUS_EQ:
-            compound_op = OP_SUB_ASSIGN;
-            is_compound = true;
-            break;
-        case QTOKEN_STAR_EQ:
-            compound_op = OP_MUL_ASSIGN;
-            is_compound = true;
-            break;
-        case QTOKEN_SLASH_EQ:
-            compound_op = OP_DIV_ASSIGN;
-            is_compound = true;
-            break;
-        case QTOKEN_MOD_EQ:
-            compound_op = OP_MOD_ASSIGN;
-            is_compound = true;
-            break;
-        case QTOKEN_POW_EQ:
-            compound_op = OP_POW_ASSIGN;
-            is_compound = true;
-            break;
-        case QTOKEN_FLDIV_EQ:
-            compound_op = OP_FLDIV_ASSIGN;
-            is_compound = true;
-            break;
-        default:
-            break;
-        }
-
-        if (is_compound)
-        {
-            advance();
-            ASTNode *rhs = parse_expression();
-            if (!rhs)
-            {
-                free(name);
-                return NULL;
-            }
-
-            Type *vt = symtab_lookup_type(name);
-            ASTNode *var = make_variable(name, vt);
-            if (!var)
-            {
-                free(name);
-                free_ast(rhs);
-                return NULL;
-            }
-
-            ASTNode *binary = make_binary(compound_op, var, rhs);
-            if (!binary)
-            {
-                free_ast(var);
-                free_ast(rhs);
-                free(name);
-                return NULL;
-            }
-
-            // Type check
-            Type *var_type = symtab_lookup_type(name);
-            Type *expr_type_val = expr_type(binary);
-            if (!compatible_assignment(var_type, expr_type_val))
-            {
-                ERROR_AT("type mismatch in compound assignment to '%s'\n", name);
-                parse_errors++;
-                free_ast(binary);
-                free(name);
-                return NULL;
-            }
-
-            free(name);
-            // Do NOT wrap in AST_ASSIGN; just emit the binary as an expression statement
-            if (!expect(QTOKEN_SEMICOLON, "expected ';' after compound assignment"))
-            {
-                free_ast(binary);
-                return NULL;
-            }
-            return make_expr_statement(binary);
-        }
-
-        // Simple assignment (expect '=')
-        if (g_current.type == QTOKEN_EQUALS)
-        {
-            ASTNode *assign = parse_assignment(name);
-            free(name);
-            return assign;
-        }
-
-        // Postfix increment/decrement: e.g., attempts++;
-        if (g_current.type == QTOKEN_INC || g_current.type == QTOKEN_DEC)
-        {
-            UnaryOp op = (g_current.type == QTOKEN_INC) ? UNARY_POST_INC : UNARY_POST_DEC;
-            advance();
-            Type *vt = symtab_lookup_type(name);
-            ASTNode *var = make_variable(name, vt);
-            if (!var)
-            {
-                free(name);
-                return NULL;
-            }
-            ASTNode *unary = make_unary(op, var);
-            free(name);
-            if (!check_unary_types(op, var))
-            {
-                free_ast(unary);
-                return NULL;
-            }
-            if (!expect(QTOKEN_SEMICOLON, "expected ';' after expression"))
-            {
-                free_ast(unary);
-                return NULL;
-            }
-            return make_expr_statement(unary);
-        }
-
-        // Any other token: treat the identifier alone as an expression statement
-        Type *vt = symtab_lookup_type(name);
-        ASTNode *var = make_variable(name, vt);
-        free(name);
-        if (!var)
-            return NULL;
-        if (!expect(QTOKEN_SEMICOLON, "expected ';' after expression"))
-        {
-            free_ast(var);
-            return NULL;
-        }
-        return make_expr_statement(var);
-    }
     case QTOKEN_LBRACE:
         return parse_block();
     case QTOKEN_IF:
@@ -2597,7 +2456,9 @@ static ASTNode *parse_statement(void)
         return parse_fallthrough_statement();
     case QTOKEN_FUNC:
         return parse_func_def();
-    default:
+    case QTOKEN_STRUCT:
+        return parse_struct_def();
+    default: // takes care of QTOKEN_IDENTIFIER
         if (is_expression_start(g_current.type))
         {
             ASTNode *expr = parse_expression();
@@ -2779,7 +2640,8 @@ ASTNode *parse_program(const char *source)
                    g_current.type != QTOKEN_LET &&
                    g_current.type != QTOKEN_IDENTIFIER && // identifiers can begin assignment statements
                    g_current.type != QTOKEN_FUNC &&       // functions can begin a new top-level statement
-                   g_current.type != QTOKEN_RBRACE)       // stop at closing brace
+                   g_current.type != QTOKEN_STRUCT &&
+                   g_current.type != QTOKEN_RBRACE) // stop at closing brace
             {
                 advance();
             }
@@ -2794,4 +2656,121 @@ ASTNode *parse_program(const char *source)
         }
     }
     return program;
+}
+
+static ASTNode *parse_struct_def(void)
+{
+    advance(); // consume 'struct'
+    if (g_current.type != QTOKEN_IDENTIFIER)
+    {
+        ERROR_AT("expected struct name\n");
+        parse_errors++;
+        return NULL;
+    }
+    char *name = strdup(g_current.str);
+    advance();
+
+    // 1. Duplicate struct check
+    if (symtab_lookup_type_name(name))
+    {
+        ERROR_AT("struct '%s' is already defined\n", name);
+        parse_errors++;
+        // Skip to closing brace to recover
+        while (g_current.type != QTOKEN_RBRACE && g_current.type != QTOKEN_EOF)
+            advance();
+        if (g_current.type == QTOKEN_RBRACE)
+            advance();
+        free(name);
+        return NULL;
+    }
+
+    if (!expect(QTOKEN_LBRACE, "expected '{'"))
+    {
+        free(name);
+        return NULL;
+    }
+
+    Type *st = type_struct(name);
+
+    while (g_current.type != QTOKEN_RBRACE && g_current.type != QTOKEN_EOF)
+    {
+        if (g_current.type != QTOKEN_IDENTIFIER)
+        {
+            ERROR_AT("expected field name\n");
+            parse_errors++;
+            break;
+        }
+        char *fname = strdup(g_current.str);
+        advance();
+
+        if (!expect(QTOKEN_COLON, "expected ':'"))
+        {
+            free(fname);
+            break;
+        }
+
+        Type *ftype = NULL;
+        if (g_current.type == QTOKEN_TYPE_INT || g_current.type == QTOKEN_TYPE_FLOAT ||
+            g_current.type == QTOKEN_TYPE_STRING || g_current.type == QTOKEN_TYPE_CHAR ||
+            g_current.type == QTOKEN_TYPE_BOOL)
+        {
+            ftype = token_to_type(g_current.type);
+            advance();
+        }
+        else if (g_current.type == QTOKEN_IDENTIFIER)
+        {
+            char *type_name = strdup(g_current.str);
+            Type *struct_type = symtab_lookup_type_name(type_name);
+            if (struct_type)
+            {
+                ftype = struct_type;
+                advance();
+            }
+            else
+            {
+                ERROR_AT("unknown type '%s'\n", type_name);
+                parse_errors++;
+                free(type_name);
+                free(name);
+                // Recovery
+                while (g_current.type != QTOKEN_SEMICOLON && g_current.type != QTOKEN_EOF)
+                    advance();
+                if (g_current.type == QTOKEN_SEMICOLON)
+                    advance();
+                return NULL;
+            }
+            free(type_name);
+        }
+        else
+        {
+            ERROR_AT("expected type for field '%s'\n", fname);
+            parse_errors++;
+            free(fname);
+            while (g_current.type != QTOKEN_SEMICOLON && g_current.type != QTOKEN_EOF && g_current.type != QTOKEN_RBRACE)
+                advance();
+            if (g_current.type == QTOKEN_SEMICOLON)
+                advance();
+            continue;
+        }
+
+        // 2. Duplicate field check
+        if (type_struct_get_field(st, fname))
+        {
+            ERROR_AT("duplicate field '%s' in struct '%s'\n", fname, name);
+            parse_errors++;
+            free(fname);
+            expect(QTOKEN_SEMICOLON, "expected ';'");
+            continue;
+        }
+
+        type_struct_add_field(st, fname, ftype);
+        free(fname);
+        expect(QTOKEN_SEMICOLON, "expected ';'");
+    }
+    expect(QTOKEN_RBRACE, "expected '}'");
+
+    symtab_add_type(name, st);
+    ASTNode *node = make_struct_def(name, st);
+    free(name);
+    return node;
 }
