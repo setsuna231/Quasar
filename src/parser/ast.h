@@ -35,7 +35,9 @@ typedef enum
     AST_ARRAY_LITERAL,
     AST_ARRAY_ACCESS,
     AST_STRUCT_DEF,
-    AST_MEMBER_ACCESS
+    AST_MEMBER_ACCESS,
+    AST_ENUM_DEF,
+    AST_ENUM_ACCESS
 } ASTNodeType;
 
 typedef enum
@@ -251,6 +253,21 @@ typedef struct ASTNode
             Type *field_type;
         } member_access;
 
+        // Enum literal
+        struct
+        {
+            char *name;
+            Type *type;
+        } enum_def;
+
+        // Enum access
+        struct
+        {
+            char *enum_name;
+            char *variant_name;
+            Type *enum_type;
+            int value;
+        } enum_access;
     } data;
 } ASTNode;
 
@@ -283,10 +300,11 @@ ASTNode *make_fallthrough(void);
 ASTNode *make_func_def(const char *name, Type *return_type, ASTNode *body);
 ASTNode *make_func_call(const char *name);
 ASTNode *make_array_literal(void);
-void array_literal_add(ASTNode *literal, ASTNode *element);
 ASTNode *make_array_access(ASTNode *array, ASTNode *index, Type *element_type);
 ASTNode *make_struct_def(const char *name, Type *type);
 ASTNode *make_member_access(ASTNode *base, const char *field_name, Type *field_type);
+ASTNode *make_enum_def(const char *name, Type *type);
+ASTNode *make_enum_access(const char *enum_name, const char *variant_name, Type *enum_type, int value);
 
 void func_def_add_param(ASTNode *func_def, const char *param_name, Type *param_type);
 void func_call_add_arg(ASTNode *func_call, ASTNode *arg);
@@ -295,6 +313,7 @@ void match_add_case(ASTNode *match, ASTNode *value, ASTNode *body);
 void block_add_statement(ASTNode *block, ASTNode *stmt);       // allows {...} to be used
 void print_add_expression(ASTNode *print_node, ASTNode *expr); // add an expression to the print node
 void program_add_statement(ASTNode *program, ASTNode *stmt);   // adds a child to the program
+void array_literal_add(ASTNode *literal, ASTNode *element);
 void free_ast(ASTNode *node);
 
 #endif

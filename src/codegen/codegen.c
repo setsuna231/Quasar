@@ -101,6 +101,9 @@ static Type *infer_type(ASTNode *node)
 
     case AST_MEMBER_ACCESS:
         return node->data.member_access.field_type;
+
+    case AST_ENUM_ACCESS:
+        return node->data.enum_access.enum_type;
     default:
         return type_primitive(TYPE_INT);
     }
@@ -205,6 +208,25 @@ void generate_code(ASTNode *program, FILE *out)
         }
     }
 
+    /* Enum definitions */
+    for (int i = 0; i < program->data.program.count; i++)
+    {
+        ASTNode *stmt = program->data.program.statements[i];
+        if (stmt->type == AST_ENUM_DEF)
+        {
+            Type *et = stmt->data.enum_def.type;
+            fprintf(out, "typedef enum {\n");
+            for (int j = 0; j < et->as.enum_def.variant_count; j++)
+            {
+                fprintf(out, "  %s_%s = %d", et->as.enum_def.name, et->as.enum_def.variants[j], et->as.enum_def.values[j]);
+                if (j < et->as.enum_def.variant_count - 1)
+                    fprintf(out, ",");
+                fprintf(out, "\n");
+            }
+            fprintf(out, "} %s;\n\n", et->as.enum_def.name);
+        }
+    }
+
     /* Function prototypes */
     for (int i = 0; i < program->data.program.count; i++)
     {
@@ -243,7 +265,7 @@ void generate_code(ASTNode *program, FILE *out)
     for (int i = 0; i < program->data.program.count; i++)
     {
         ASTNode *stmt = program->data.program.statements[i];
-        if (stmt->type != AST_FUNC_DEF && stmt->type != AST_STRUCT_DEF) // <-- Add the struct check here
+        if (stmt->type != AST_FUNC_DEF && stmt->type != AST_STRUCT_DEF && stmt->type != AST_ENUM_DEF)
         {
             emit_statement(stmt, out, 1);
         }
@@ -327,7 +349,7 @@ static void emit_statement(ASTNode *node, FILE *out, int indent_level)
 
     case AST_LET:
         indent(out, indent_level);
-        if (node->data.let.vartype && node->data.let.vartype->kind == TYPE_ARRAY)
+        if (node->data.let.vartype->kind == TYPE_ARRAY)
         {
             fprintf(out, "%s %s[%d]",
                     type_to_c_string(node->data.let.vartype->as.array.element),
@@ -337,16 +359,6 @@ static void emit_statement(ASTNode *node, FILE *out, int indent_level)
             {
                 fprintf(out, " = ");
                 emit_expression(node->data.let.init, out);
-            }
-            fprintf(out, ";\n");
-        }
-        if (node->data.let.vartype->kind == TYPE_STRUCT)
-        {
-            fprintf(out, "%s %s", type_to_c_string(node->data.let.vartype), node->data.let.name);
-            if (node->data.let.init)
-            {
-                fprintf(out, " = ");
-                emit_expression(node->data.let.init, out); // Will emit {1, 2}
             }
             fprintf(out, ";\n");
         }
@@ -796,7 +808,13 @@ static void emit_expression(ASTNode *node, FILE *out)
         switch (target->as.primitive)
         {
         case TYPE_INT:
-            if (type_is_primitive(src_type, TYPE_STRING))
+            if (src_type->kind == TYPE_ENUM)
+            {
+                fprintf(out, "(int)(");
+                emit_expression(arg, out);
+                fprintf(out, ")");
+            }
+            else if (type_is_primitive(src_type, TYPE_STRING))
             {
                 fprintf(out, "atoi(");
                 emit_expression(arg, out);
@@ -953,6 +971,12 @@ static void emit_expression(ASTNode *node, FILE *out)
     {
         emit_expression(node->data.member_access.base, out);
         fprintf(out, ".%s", node->data.member_access.field_name);
+        break;
+    }
+    case AST_ENUM_ACCESS:
+    {
+        fprintf(out, "%s_%s", node->data.enum_access.enum_name,
+                node->data.enum_access.variant_name);
         break;
     }
 

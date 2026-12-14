@@ -60,6 +60,14 @@ bool type_equal(Type *a, Type *b)
         return a->as.array.size == b->as.array.size &&
                type_equal(a->as.array.element, b->as.array.element);
     }
+    if (a->kind == TYPE_STRUCT)
+    {
+        return strcmp(a->as.struct_def.name, b->as.struct_def.name) == 0;
+    }
+    if (a->kind == TYPE_ENUM)
+    {
+        return strcmp(a->as.enum_def.name, b->as.enum_def.name) == 0;
+    }
     return false;
 }
 
@@ -95,6 +103,14 @@ const char *type_to_string(Type *t)
                  t->as.array.size);
         return buf;
     }
+    if (t->kind == TYPE_STRUCT)
+    {
+        return t->as.struct_def.name;
+    }
+    if (t->kind == TYPE_ENUM)
+    {
+        return t->as.enum_def.name;
+    }
     return "unknown";
 }
 
@@ -129,6 +145,10 @@ const char *type_to_c_string(Type *t)
     if (t->kind == TYPE_STRUCT)
     {
         return t->as.struct_def.name;
+    }
+    if (t->kind == TYPE_ENUM)
+    {
+        return t->as.enum_def.name;
     }
     return "void*";
 }
@@ -167,4 +187,41 @@ Type *type_struct_get_field(Type *struct_type, const char *field_name)
         }
     }
     return NULL;
+}
+
+Type *type_enum(const char *name)
+{
+    Type *t = malloc(sizeof(Type));
+    t->kind = TYPE_ENUM;
+    t->as.enum_def.name = strdup(name);
+    t->as.enum_def.variant_capacity = 4;
+    t->as.enum_def.variant_count = 0;
+    t->as.enum_def.variants = malloc(sizeof(char *) * t->as.enum_def.variant_capacity);
+    t->as.enum_def.values = malloc(sizeof(int) * t->as.enum_def.variant_capacity);
+    return t;
+}
+
+void type_enum_add_variant(Type *enum_type, const char *variant_name, int value)
+{
+    if (enum_type->as.enum_def.variant_count >= enum_type->as.enum_def.variant_capacity)
+    {
+        enum_type->as.enum_def.variant_capacity *= 2;
+        enum_type->as.enum_def.variants = realloc(enum_type->as.enum_def.variants, sizeof(char *) * enum_type->as.enum_def.variant_capacity);
+        enum_type->as.enum_def.values = realloc(enum_type->as.enum_def.values, sizeof(int) * enum_type->as.enum_def.variant_capacity);
+    }
+    int i = enum_type->as.enum_def.variant_count++;
+    enum_type->as.enum_def.variants[i] = strdup(variant_name);
+    enum_type->as.enum_def.values[i] = value;
+}
+
+int type_enum_get_value(Type *enum_type, const char *variant_name)
+{
+    for (int i = 0; i < enum_type->as.enum_def.variant_count; i++)
+    {
+        if (strcmp(enum_type->as.enum_def.variants[i], variant_name) == 0)
+        {
+            return enum_type->as.enum_def.values[i];
+        }
+    }
+    return -1; /* Not found */
 }

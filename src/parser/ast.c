@@ -549,6 +549,31 @@ ASTNode *make_member_access(ASTNode *base, const char *field_name, Type *field_t
     return node;
 }
 
+// for enums
+ASTNode *make_enum_def(const char *name, Type *type)
+{
+    ASTNode *node = malloc(sizeof(ASTNode));
+    if (!node)
+        return NULL;
+    node->type = AST_ENUM_DEF;
+    node->data.enum_def.name = strdup(name);
+    node->data.enum_def.type = type;
+    return node;
+}
+
+ASTNode *make_enum_access(const char *enum_name, const char *variant_name, Type *enum_type, int value)
+{
+    ASTNode *node = malloc(sizeof(ASTNode));
+    if (!node)
+        return NULL;
+    node->type = AST_ENUM_ACCESS;
+    node->data.enum_access.enum_name = strdup(enum_name);
+    node->data.enum_access.variant_name = strdup(variant_name);
+    node->data.enum_access.enum_type = enum_type;
+    node->data.enum_access.value = value;
+    return node;
+}
+
 void free_ast(ASTNode *node)
 {
     if (!node)
@@ -571,6 +596,11 @@ void free_ast(ASTNode *node)
         break;
     case AST_INTEGER:
     case AST_FLOAT:
+    case AST_CHAR:
+    case AST_BOOL:
+    case AST_BREAK:
+    case AST_CONTINUE:
+    case AST_FALLTHROUGH:
         // nothing to free
         break;
     case AST_LET:
@@ -619,22 +649,19 @@ void free_ast(ASTNode *node)
         if (node->data.forloop.body)
             free_ast(node->data.forloop.body);
         break;
-
     case AST_EXPR_STATEMENT:
         if (node->data.expr)
             free_ast(node->data.expr);
         break;
-
     case AST_MATCH:
         free_ast(node->data.match.discriminant);
         for (int i = 0; i < node->data.match.case_count; i++)
         {
-            free_ast(node->data.match.cases[i].value); // could be NULL
+            free_ast(node->data.match.cases[i].value);
             free_ast(node->data.match.cases[i].body);
         }
         free(node->data.match.cases);
         break;
-
     case AST_MULTI_LET:
         for (int i = 0; i < node->data.multilet.count; i++)
         {
@@ -660,7 +687,6 @@ void free_ast(ASTNode *node)
         free(node->data.func_def.params);
         free_ast(node->data.func_def.body);
         break;
-
     case AST_FUNC_CALL:
         free(node->data.func_call.name);
         for (int i = 0; i < node->data.func_call.arg_count; i++)
@@ -668,16 +694,18 @@ void free_ast(ASTNode *node)
         free(node->data.func_call.args);
         break;
 
+    /* NEW ARRAY CASES */
     case AST_ARRAY_LITERAL:
         for (int i = 0; i < node->data.array_literal.count; i++)
             free_ast(node->data.array_literal.elements[i]);
         free(node->data.array_literal.elements);
         break;
-
     case AST_ARRAY_ACCESS:
         free_ast(node->data.array_access.array);
         free_ast(node->data.array_access.index);
         break;
+
+    /* NEW STRUCT CASES */
     case AST_STRUCT_DEF:
         free(node->data.struct_def.name);
         break;
@@ -685,6 +713,16 @@ void free_ast(ASTNode *node)
         free_ast(node->data.member_access.base);
         free(node->data.member_access.field_name);
         break;
+
+    /* NEW ENUM CASES */
+    case AST_ENUM_DEF:
+        free(node->data.enum_def.name);
+        break;
+    case AST_ENUM_ACCESS:
+        free(node->data.enum_access.enum_name);
+        free(node->data.enum_access.variant_name);
+        break;
+
     default:
         break;
     }

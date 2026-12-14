@@ -78,6 +78,7 @@ typedef enum
     QTOKEN_TYPE_VOID,   // for void
     QTOKEN_STRUCT,
     QTOKEN_DOT,
+    QTOKEN_ENUM,
     QTOKEN_UNKNOWN
 } QTokenType;
 

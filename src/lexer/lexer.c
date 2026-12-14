@@ -71,6 +71,8 @@ static QTokenType check_keyword(const char *word)
         return QTOKEN_TYPE_VOID;
     if (strcmp(word, "struct") == 0)
         return QTOKEN_STRUCT;
+    if (strcmp(word, "enum") == 0)
+        return QTOKEN_ENUM;
     return QTOKEN_UNKNOWN; // not a keyword, to identify err
 }
 

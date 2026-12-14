@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Nothing yet.
 
+## [v1.3.0] - 2026-12-14
+### Added
+- `enum` keyword for strictly typed enumerations.
+- Scoped enum access: `Color.RED`, with C name mangling (`Color_RED`).
+- Auto-increment enum values by default: `enum Color { RED, GREEN, BLUE }`.
+- First variant explicit with auto-increment continuation: `enum HttpStatus { OK = 200, NOT_FOUND, SERVER_ERROR }`.
+- Full explicit enum values: `enum ExitCode { SUCCESS = 0, FAILURE = 1, TIMEOUT = 2 }`.
+- Enum value conversion via `to_int(Enum.Variant)`.
+- Enum semantic checks: duplicate variants and strict explicit/implicit value mixing rules.
+- `enum` support in `type_equal()` and `type_to_string()` (fixes "expected unknown but got unknown").
+- Full-feature regression suite (`test_all_v3.qs`) covering primitives, control flow, functions, arrays, structs, nested structs, and enums.
+### Fixed
+- Enum variant member access in `parse_postfix`.
+- Missing `make_enum_def` and `make_enum_access` AST constructors.
+- Array `AST_LET` codegen fallthrough causing double emission of array declarations.
+- Type equality and stringification now correctly handle `TYPE_STRUCT` and `TYPE_ENUM`.
+### Notes
+- Windows builds require `-fuse-ld=lld` while GNU ld 2.47 (MSYS2 UCRT64) has the PE-linking crash (`ld returned 5` with no diagnostics).
+
 ## [v1.2.0] - 2026-12-07
 ### Added
 - `struct` keyword for user-defined composite types.

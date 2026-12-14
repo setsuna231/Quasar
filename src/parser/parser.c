@@ -43,6 +43,7 @@ static ASTNode *parse_fallthrough_statement(void);
 static ASTNode *parse_func_def(void);
 static ASTNode *parse_func_call(const char *name);
 static ASTNode *parse_struct_def(void);
+static ASTNode *parse_enum_def(void);
 
 static Type *expr_type(ASTNode *node);
 static void build_print_format(ASTNode *print_node);
@@ -139,6 +140,8 @@ static Type *infer_type(ASTNode *node)
         return type_primitive(TYPE_INT);
     case AST_MEMBER_ACCESS:
         return node->data.member_access.field_type;
+    case AST_ENUM_ACCESS:
+        return node->data.enum_access.enum_type;
     default:
         return type_primitive(TYPE_INT);
     }
@@ -285,6 +288,8 @@ static Type *expr_type(ASTNode *node)
         return infer_type(node);
     case AST_MEMBER_ACCESS:
         return node->data.member_access.field_type;
+    case AST_ENUM_ACCESS:
+        return node->data.enum_access.enum_type;
     default:
         return infer_type(node);
     }
@@ -423,6 +428,8 @@ const char *token_name(QTokenType type)
         return "'struct'";
     case QTOKEN_DOT:
         return "'.'";
+    case QTOKEN_ENUM:
+        return "'enum'";
     default:
         return "???";
     }
@@ -813,7 +820,7 @@ static ASTNode *parse_postfix(void)
             advance(); // consume '.'
             if (g_current.type != QTOKEN_IDENTIFIER)
             {
-                ERROR_AT("expected field name after '.'\n");
+                ERROR_AT("expected field or variant name after '.'\n");
                 parse_errors++;
                 free_ast(node);
                 return NULL;
@@ -821,12 +828,14 @@ static ASTNode *parse_postfix(void)
             char *fname = strdup(g_current.str);
             advance();
 
+            /* Case 1: variable of struct type -> field access */
             if (node->varType && node->varType->kind == TYPE_STRUCT)
             {
                 Type *ftype = type_struct_get_field(node->varType, fname);
                 if (!ftype)
                 {
-                    ERROR_AT("struct has no field '%s'\n", fname);
+                    ERROR_AT("struct '%s' has no field '%s'\n",
+                             node->varType->as.struct_def.name, fname);
                     parse_errors++;
                     free(fname);
                     free_ast(node);
@@ -834,9 +843,39 @@ static ASTNode *parse_postfix(void)
                 }
                 node = make_member_access(node, fname, ftype);
             }
+            /* Case 2: identifier is a type name -> Enum.Variant */
+            else if (node->type == AST_VARIABLE)
+            {
+                Type *named_type = symtab_lookup_type_name(node->data.varName);
+                if (named_type && named_type->kind == TYPE_ENUM)
+                {
+                    int val = type_enum_get_value(named_type, fname);
+                    if (val == -1)
+                    {
+                        ERROR_AT("enum '%s' has no variant '%s'\n",
+                                 named_type->as.enum_def.name, fname);
+                        parse_errors++;
+                        free(fname);
+                        free_ast(node);
+                        return NULL;
+                    }
+                    char *ename = strdup(named_type->as.enum_def.name);
+                    free_ast(node); // free temporary "Color" variable node
+                    node = make_enum_access(ename, fname, named_type, val);
+                    free(ename);
+                }
+                else
+                {
+                    ERROR_AT("cannot access member '%s' on '%s'\n", fname, node->data.varName);
+                    parse_errors++;
+                    free(fname);
+                    free_ast(node);
+                    return NULL;
+                }
+            }
             else
             {
-                ERROR_AT("cannot access field of non-struct type\n");
+                ERROR_AT("cannot access field of non-struct/enum type\n");
                 parse_errors++;
                 free(fname);
                 free_ast(node);
@@ -1380,12 +1419,20 @@ static ASTNode *parse_primary(void)
         switch (target_prim)
         {
         case TYPE_INT:
+            if (!type_is_primitive(arg_type, TYPE_STRING) &&
+                !type_is_primitive(arg_type, TYPE_INT) &&
+                !type_is_primitive(arg_type, TYPE_FLOAT) &&
+                arg_type->kind != TYPE_ENUM) /* <-- ADD THIS */
+            {
+                WARNING_AT("to_int expects a string, number, or enum\n");
+            }
+            break;
         case TYPE_FLOAT:
             if (!type_is_primitive(arg_type, TYPE_STRING) &&
                 !type_is_primitive(arg_type, TYPE_INT) &&
                 !type_is_primitive(arg_type, TYPE_FLOAT))
             {
-                WARNING_AT("to_int/to_float expects a string or number\n");
+                WARNING_AT("to_float expects a string or number\n");
             }
             break;
         case TYPE_STRING:
@@ -2458,6 +2505,8 @@ static ASTNode *parse_statement(void)
         return parse_func_def();
     case QTOKEN_STRUCT:
         return parse_struct_def();
+    case QTOKEN_ENUM:
+        return parse_enum_def();
     default: // takes care of QTOKEN_IDENTIFIER
         if (is_expression_start(g_current.type))
         {
@@ -2771,6 +2820,121 @@ static ASTNode *parse_struct_def(void)
 
     symtab_add_type(name, st);
     ASTNode *node = make_struct_def(name, st);
+    free(name);
+    return node;
+}
+
+static ASTNode *parse_enum_def(void)
+{
+    advance(); // consume 'enum'
+    if (g_current.type != QTOKEN_IDENTIFIER)
+    {
+        ERROR_AT("expected enum name\n");
+        parse_errors++;
+        return NULL;
+    }
+    char *name = strdup(g_current.str);
+    advance();
+
+    if (symtab_lookup_type_name(name))
+    {
+        ERROR_AT("enum '%s' already defined\n", name);
+        parse_errors++;
+        while (g_current.type != QTOKEN_RBRACE && g_current.type != QTOKEN_EOF)
+            advance();
+        if (g_current.type == QTOKEN_RBRACE)
+            advance();
+        free(name);
+        return NULL;
+    }
+
+    if (!expect(QTOKEN_LBRACE, "expected '{'"))
+    {
+        free(name);
+        return NULL;
+    }
+    Type *et = type_enum(name);
+
+    int current_val = 0;
+
+    bool any_middle_explicit = false;
+    bool any_middle_implicit = false;
+
+    while (g_current.type != QTOKEN_RBRACE && g_current.type != QTOKEN_EOF)
+    {
+        if (g_current.type != QTOKEN_IDENTIFIER)
+        {
+            ERROR_AT("expected variant name\n");
+            parse_errors++;
+            break;
+        }
+        char *vname = strdup(g_current.str);
+        advance();
+
+        // Duplicate variant check
+        if (type_enum_get_value(et, vname) != -1)
+        {
+            ERROR_AT("duplicate variant '%s' in enum '%s'\n", vname, name);
+            parse_errors++;
+            free(vname);
+            // skip to comma or brace
+            while (g_current.type != QTOKEN_COMMA && g_current.type != QTOKEN_RBRACE && g_current.type != QTOKEN_EOF)
+                advance();
+            if (g_current.type == QTOKEN_COMMA)
+                advance();
+            continue;
+        }
+
+        bool is_explicit = false;
+        if (g_current.type == QTOKEN_EQUALS)
+        {
+            is_explicit = true;
+            advance();
+            if (g_current.type != QTOKEN_INTEGER)
+            {
+                ERROR_AT("expected integer value\n");
+                parse_errors++;
+                free(vname);
+                break;
+            }
+            current_val = g_current.value;
+            advance();
+        }
+
+        // Strict rule: if any middle variant is explicit, all middle must be explicit (and vice versa)
+        if (et->as.enum_def.variant_count > 0)
+        {
+            if (is_explicit)
+            {
+                any_middle_explicit = true;
+                if (any_middle_implicit)
+                {
+                    ERROR_AT("enum '%s': cannot mix explicit and implicit values after the first variant\n", name);
+                    parse_errors++;
+                }
+            }
+            else
+            {
+                any_middle_implicit = true;
+                if (any_middle_explicit)
+                {
+                    ERROR_AT("enum '%s': cannot mix explicit and implicit values after the first variant\n", name);
+                    parse_errors++;
+                }
+            }
+        }
+
+        type_enum_add_variant(et, vname, current_val);
+        free(vname);
+        current_val++;
+
+        if (g_current.type == QTOKEN_COMMA)
+            advance();
+    }
+
+    expect(QTOKEN_RBRACE, "expected '}'");
+    symtab_add_type(name, et);
+    ASTNode *node = make_enum_def(name, et);
     free(name);
     return node;
 }
