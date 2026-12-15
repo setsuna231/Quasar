@@ -518,6 +518,7 @@ ASTNode *make_array_access(ASTNode *array, ASTNode *index, Type *element_type)
     if (!node)
         return NULL;
     node->type = AST_ARRAY_ACCESS;
+    node->varType = element_type;
     node->data.array_access.array = array;
     node->data.array_access.index = index;
     node->data.array_access.element_type = element_type;

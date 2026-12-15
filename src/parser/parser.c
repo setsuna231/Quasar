@@ -46,9 +46,12 @@ static ASTNode *parse_struct_def(void);
 static ASTNode *parse_enum_def(void);
 
 static Type *expr_type(ASTNode *node);
+static Type *parse_type(void);
 static void build_print_format(ASTNode *print_node);
 static bool variable_in_expr(ASTNode *node, const char *name);
 static bool variable_in_stmt(ASTNode *stmt, const char *name);
+static void advance(void);
+static bool expect(QTokenType type, const char *context);
 int parser_error_count(void);
 static int parse_errors = 0;
 
@@ -137,7 +140,7 @@ static Type *infer_type(ASTNode *node)
     case AST_ARRAY_ACCESS:
         return node->data.array_access.element_type;
     case AST_ARRAY_LITERAL:
-        return type_primitive(TYPE_INT);
+        return node->varType ? node->varType : type_primitive(TYPE_INT);
     case AST_MEMBER_ACCESS:
         return node->data.member_access.field_type;
     case AST_ENUM_ACCESS:
@@ -316,6 +319,60 @@ static Type *token_to_type(QTokenType type)
     }
 }
 
+static Type *parse_type(void)
+{
+    Type *base = NULL;
+
+    if (g_current.type == QTOKEN_TYPE_INT || g_current.type == QTOKEN_TYPE_FLOAT ||
+        g_current.type == QTOKEN_TYPE_STRING || g_current.type == QTOKEN_TYPE_CHAR ||
+        g_current.type == QTOKEN_TYPE_BOOL || g_current.type == QTOKEN_TYPE_VOID)
+    {
+        base = token_to_type(g_current.type);
+        advance();
+    }
+    else if (g_current.type == QTOKEN_IDENTIFIER)
+    {
+        char *name = strdup(g_current.str);
+        Type *t = symtab_lookup_type_name(name);
+        if (!t)
+        {
+            ERROR_AT("unknown type '%s'\n", name);
+            parse_errors++;
+            free(name);
+            return NULL;
+        }
+        base = t;
+        advance();
+        free(name);
+    }
+    else
+    {
+        return NULL;
+    }
+
+    /* Array suffix: T[N] */
+    if (g_current.type == QTOKEN_LBRACKET)
+    {
+        advance();
+        if (g_current.type != QTOKEN_INTEGER)
+        {
+            ERROR_AT("expected integer literal for array size\n");
+            parse_errors++;
+            return NULL;
+        }
+        int size = g_current.value;
+        advance();
+        if (!expect(QTOKEN_RBRACKET, "expected ']' after array size"))
+            return NULL;
+        base = type_array(base, size);
+    }
+
+    /* Pointer suffix goes here in v1.4:
+       while (g_current.type == QTOKEN_STAR) { advance(); base = type_pointer(base); } */
+
+    return base;
+}
+
 const char *token_name(QTokenType type)
 {
     switch (type)
@@ -471,6 +528,20 @@ static bool variable_in_stmt(ASTNode *stmt, const char *name)
         return variable_in_stmt(stmt->data.forloop.body, name);
     case AST_RETURN:
         return variable_in_expr(stmt->data.return_expr, name);
+    case AST_LET:
+        return stmt->data.let.init && variable_in_expr(stmt->data.let.init, name);
+    case AST_PRINT:
+        for (int i = 0; i < stmt->data.print.count; i++)
+            if (variable_in_expr(stmt->data.print.expressions[i], name))
+                return true;
+        return false;
+    case AST_MULTI_LET:
+        for (int i = 0; i < stmt->data.multilet.count; i++)
+            if (variable_in_stmt(stmt->data.multilet.declarations[i], name))
+                return true;
+        return false;
+    case AST_ASSIGN:
+        return variable_in_expr(stmt->data.assign.value, name);
     default:
         return false;
     }
@@ -494,6 +565,21 @@ static bool variable_in_expr(ASTNode *node, const char *name)
             if (variable_in_expr(node->data.func_call.args[i], name))
                 return true;
         return false;
+    case AST_MEMBER_ACCESS:
+        return variable_in_expr(node->data.member_access.base, name);
+    case AST_ARRAY_ACCESS:
+        return variable_in_expr(node->data.array_access.array, name) || variable_in_expr(node->data.array_access.index, name);
+    case AST_ENUM_ACCESS:
+        return false; /* enum access references no variables */
+    case AST_ARRAY_LITERAL:
+        for (int i = 0; i < node->data.array_literal.count; i++)
+            if (variable_in_expr(node->data.array_literal.elements[i], name))
+                return true;
+        return false;
+    case AST_TYPE_CONV:
+        return variable_in_expr(node->data.typeconv.source, name);
+    case AST_INPUT:
+        return node->data.prompt && variable_in_expr(node->data.prompt, name);
     default:
         return false;
     }
@@ -1899,41 +1985,30 @@ static ASTNode *parse_single_let(void)
     }
     else if (type->kind == TYPE_STRUCT)
     {
-        // NEW: Parse struct initializer { val1, val2 }
-        if (!expect(QTOKEN_LBRACE, "expected '{' for struct initializer"))
+        if (g_current.type == QTOKEN_LBRACE)
         {
-            free(name);
-            return NULL;
-        }
-
-        init = make_array_literal(); // We reuse the array literal node for structs!
-
-        if (g_current.type != QTOKEN_RBRACE)
-        {
-            while (1)
+            init = parse_array_literal(); /* reuse for struct literal */
+            if (!init)
             {
-                ASTNode *element = parse_expression();
-                if (!element)
-                {
-                    free_ast(init);
-                    free(name);
-                    return NULL;
-                }
-                array_literal_add(init, element);
-                if (g_current.type == QTOKEN_COMMA)
-                    advance();
-                else
-                    break;
+                free(name);
+                return NULL;
             }
+            init->varType = type;
         }
-
-        if (!expect(QTOKEN_RBRACE, "expected '}' after struct initializer"))
+        else
         {
-            free_ast(init);
+            init = parse_expression();
+        }
+        Type *init_type = expr_type(init);
+        if (!compatible_assignment(type, init_type))
+        {
+            ERROR_AT("type mismatch in 'let %s' - expected %s but got %s\n",
+                     name, type_to_string(type), type_to_string(init_type));
+            parse_errors++;
             free(name);
+            free_ast(init);
             return NULL;
         }
-
         symtab_add(name, type);
         return make_let(name, type, init);
     }
@@ -2289,20 +2364,20 @@ static ASTNode *parse_func_def(void)
             }
 
             // parameter type
-            Type *ptype;
-            if (g_current.type == QTOKEN_TYPE_INT || g_current.type == QTOKEN_TYPE_FLOAT ||
-                g_current.type == QTOKEN_TYPE_STRING || g_current.type == QTOKEN_TYPE_CHAR ||
-                g_current.type == QTOKEN_TYPE_BOOL)
-            {
-                ptype = token_to_type(g_current.type);
-                advance();
-            }
-            else
+            Type *ptype = parse_type();
+            if (!ptype)
             {
                 ERROR_AT("expected type for parameter '%s'\n", pname);
                 parse_errors++;
                 free(pname);
-                break;
+                /* recovery: skip to comma or ')' so we don't cascade */
+                while (g_current.type != QTOKEN_COMMA &&
+                       g_current.type != QTOKEN_RPAREN &&
+                       g_current.type != QTOKEN_EOF)
+                    advance();
+                if (g_current.type == QTOKEN_COMMA)
+                    advance();
+                continue;
             }
 
             // add to AST node
@@ -2333,14 +2408,9 @@ static ASTNode *parse_func_def(void)
     if (g_current.type == QTOKEN_ARROW)
     {
         advance(); // consume ->
-        if (g_current.type == QTOKEN_TYPE_INT || g_current.type == QTOKEN_TYPE_FLOAT ||
-            g_current.type == QTOKEN_TYPE_STRING || g_current.type == QTOKEN_TYPE_CHAR ||
-            g_current.type == QTOKEN_TYPE_BOOL || g_current.type == QTOKEN_TYPE_VOID)
-        {
-            ret_type = token_to_type(g_current.type);
-            advance();
-        }
-        else
+
+        Type *rt = parse_type();
+        if (!rt)
         {
             ERROR_AT("expected return type after '->'\n");
             parse_errors++;
@@ -2348,6 +2418,7 @@ static ASTNode *parse_func_def(void)
             free(param_types);
             return NULL;
         }
+        ret_type = rt;
     }
     func->data.func_def.return_type = ret_type;
 

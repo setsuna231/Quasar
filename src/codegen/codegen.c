@@ -97,7 +97,7 @@ static Type *infer_type(ASTNode *node)
         return node->data.array_access.element_type;
 
     case AST_ARRAY_LITERAL:
-        return type_primitive(TYPE_INT);
+        return node->varType ? node->varType : type_primitive(TYPE_INT);
 
     case AST_MEMBER_ACCESS:
         return node->data.member_access.field_type;

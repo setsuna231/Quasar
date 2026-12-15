@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Nothing yet.
 
+## [v1.3.1] - 2026-12-15
+### Added
+- `parse_type()` helper — unified type parsing across all declarations (struct fields, function params/returns, let declarations).
+- User-defined struct types now accepted as function parameters and return types.
+- Struct initializers accept expressions (e.g., function call returning a struct), not just `{...}` literals.
+### Fixed
+- Array-of-structs field access (`students[i].name`) now works — `make_array_access` sets `varType` to element type.
+- Struct literal `{a, b}` now gets the correct type instead of falling back to `int`.
+- False-positive unused-parameter warnings for params used inside struct literals, print args, assignments, and let initializers.
+- Unused-parameter analyzer now recurses into `AST_MEMBER_ACCESS`, `AST_ARRAY_ACCESS`, `AST_ARRAY_LITERAL`, `AST_TYPE_CONV`, `AST_INPUT`, `AST_PRINT`, `AST_LET`, `AST_ASSIGN`, `AST_MULTI_LET`.
+
 ## [v1.3.0] - 2026-12-14
 ### Added
 - `enum` keyword for strictly typed enumerations.
