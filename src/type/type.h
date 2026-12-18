@@ -18,7 +18,9 @@ typedef enum
     TYPE_PRIMITIVE,
     TYPE_ARRAY,
     TYPE_STRUCT,
-    TYPE_ENUM
+    TYPE_ENUM,
+    TYPE_POINTER,
+    TYPE_NULL
 } TypeKind;
 
 typedef struct
@@ -53,6 +55,10 @@ typedef struct Type
             int variant_count;
             int variant_capacity;
         } enum_def;
+        struct
+        {
+            struct Type *element;
+        } pointer;
     } as;
 } Type;
 
@@ -65,6 +71,8 @@ Type *type_struct(const char *name);
 Type *type_enum(const char *name);
 void type_enum_add_variant(Type *enum_type, const char *variant_name, int value);
 int type_enum_get_value(Type *enum_type, const char *variant_name);
+Type *type_pointer(Type *element);
+Type *type_null(void);
 
 bool type_is_primitive(Type *t, VarType prim);
 bool type_equal(Type *a, Type *b);

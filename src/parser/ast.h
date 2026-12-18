@@ -37,7 +37,10 @@ typedef enum
     AST_STRUCT_DEF,
     AST_MEMBER_ACCESS,
     AST_ENUM_DEF,
-    AST_ENUM_ACCESS
+    AST_ENUM_ACCESS,
+    AST_ARROW_ACCESS,
+    AST_NULL,
+    AST_CAST,
 } ASTNodeType;
 
 typedef enum
@@ -75,7 +78,9 @@ typedef enum
     UNARY_PRE_INC,  // ++x
     UNARY_PRE_DEC,  // --x
     UNARY_POST_INC, // x++
-    UNARY_POST_DEC  // x--
+    UNARY_POST_DEC, // x--
+    UNARY_DEREF,    // *x
+    UNARY_ADDR_OF   // &x
 } UnaryOp;
 
 typedef struct
@@ -268,6 +273,21 @@ typedef struct ASTNode
             Type *enum_type;
             int value;
         } enum_access;
+
+        // Arrow Access For Ptrs
+        struct
+        {
+            struct ASTNode *base;
+            char *field_name;
+            Type *field_type;
+        } arrow_access;
+
+        // Ptr case (*x)
+        struct
+        {
+            struct ASTNode *expr;
+            Type *target;
+        } cast;
     } data;
 } ASTNode;
 
@@ -305,6 +325,9 @@ ASTNode *make_struct_def(const char *name, Type *type);
 ASTNode *make_member_access(ASTNode *base, const char *field_name, Type *field_type);
 ASTNode *make_enum_def(const char *name, Type *type);
 ASTNode *make_enum_access(const char *enum_name, const char *variant_name, Type *enum_type, int value);
+ASTNode *make_arrow_access(ASTNode *base, const char *field_name, Type *field_type);
+ASTNode *make_null(void);
+ASTNode *make_cast(ASTNode *expr, Type *target);
 
 void func_def_add_param(ASTNode *func_def, const char *param_name, Type *param_type);
 void func_call_add_arg(ASTNode *func_call, ASTNode *arg);

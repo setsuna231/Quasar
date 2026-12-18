@@ -3,6 +3,7 @@
 #include "error/error.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <stdbool.h>
 
 static void emit_statement(ASTNode *node, FILE *out, int indent);
@@ -54,6 +55,23 @@ static Type *infer_type(ASTNode *node)
                 return type_primitive(TYPE_STRING);
         }
 
+        // Pointer Arithmetic
+        if (op == OP_ADD)
+        {
+            if (left && left->kind == TYPE_POINTER && type_is_primitive(right, TYPE_INT))
+                return left;
+            if (right && right->kind == TYPE_POINTER && type_is_primitive(left, TYPE_INT))
+                return right;
+        }
+        if (op == OP_SUB)
+        {
+            if (left && left->kind == TYPE_POINTER && type_is_primitive(right, TYPE_INT))
+                return left;
+            if (left && left->kind == TYPE_POINTER && right &&
+                right->kind == TYPE_POINTER && type_equal(left, right))
+                return type_primitive(TYPE_INT);
+        }
+
         if (op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV ||
             op == OP_MOD || op == OP_FLDIV)
         {
@@ -64,15 +82,20 @@ static Type *infer_type(ASTNode *node)
 
         if (op == OP_ASSIGN)
             return left;
-        if (op == OP_ADD_ASSIGN || op == OP_SUB_ASSIGN || op == OP_MUL_ASSIGN ||
-            op == OP_DIV_ASSIGN || op == OP_MOD_ASSIGN || op == OP_POW_ASSIGN ||
-            op == OP_FLDIV_ASSIGN)
-            return left;
-
+        /* ... compound assignment ... */
         return type_primitive(TYPE_INT);
     }
 
     case AST_UNARY:
+        if (node->data.unary.op == UNARY_DEREF)
+        {
+            Type *t = infer_type(node->data.unary.operand);
+            if (t && t->kind == TYPE_POINTER)
+                return t->as.pointer.element;
+            return type_primitive(TYPE_INT); /* fallback */
+        }
+        if (node->data.unary.op == UNARY_ADDR_OF)
+            return type_pointer(infer_type(node->data.unary.operand));
         if (node->data.unary.op == UNARY_NOT)
             return type_primitive(TYPE_BOOL);
         if (node->data.unary.op == UNARY_PRE_INC || node->data.unary.op == UNARY_PRE_DEC ||
@@ -104,6 +127,14 @@ static Type *infer_type(ASTNode *node)
 
     case AST_ENUM_ACCESS:
         return node->data.enum_access.enum_type;
+
+    case AST_NULL:
+        return type_null();
+    case AST_CAST:
+        return node->data.cast.target;
+    case AST_ARROW_ACCESS:
+        return node->data.arrow_access.field_type;
+
     default:
         return type_primitive(TYPE_INT);
     }
@@ -172,6 +203,21 @@ static void indent(FILE *out, int level)
     }
 }
 
+static const char *struct_field_c_type(Type *ft, const char *owning_struct_name)
+{
+    /* self-pointer: field is a pointer to the struct we're currently defining */
+    if (ft && ft->kind == TYPE_POINTER &&
+        ft->as.pointer.element &&
+        ft->as.pointer.element->kind == TYPE_STRUCT &&
+        strcmp(ft->as.pointer.element->as.struct_def.name, owning_struct_name) == 0)
+    {
+        static char buf[64];
+        snprintf(buf, sizeof(buf), "struct %s*", owning_struct_name);
+        return buf;
+    }
+    return type_to_c_string(ft);
+}
+
 void generate_code(ASTNode *program, FILE *out)
 {
     if (program->type != AST_PROGRAM)
@@ -201,7 +247,7 @@ void generate_code(ASTNode *program, FILE *out)
             for (int j = 0; j < st->as.struct_def.field_count; j++)
             {
                 fprintf(out, "  %s %s;\n",
-                        type_to_c_string(st->as.struct_def.fields[j].type),
+                        struct_field_c_type(st->as.struct_def.fields[j].type, st->as.struct_def.name),
                         st->as.struct_def.fields[j].name);
             }
             fprintf(out, "} %s;\n\n", st->as.struct_def.name);
@@ -726,6 +772,16 @@ static void emit_expression(ASTNode *node, FILE *out)
                 break;
             }
         }
+        if (op == OP_SUB && ltype && rtype &&
+            ltype->kind == TYPE_POINTER && rtype->kind == TYPE_POINTER)
+        {
+            fprintf(out, "((int)(");
+            emit_expression(left, out);
+            fprintf(out, " - ");
+            emit_expression(right, out);
+            fprintf(out, "))");
+            break;
+        }
         // Special case for exponent: use pow() function
         if (op == OP_POW)
         {
@@ -746,7 +802,19 @@ static void emit_expression(ASTNode *node, FILE *out)
         break;
     }
     case AST_UNARY:
-        if (node->data.unary.op == UNARY_NOT)
+        if (node->data.unary.op == UNARY_DEREF)
+        {
+            fprintf(out, "(*");
+            emit_expression(node->data.unary.operand, out);
+            fprintf(out, ")");
+        }
+        else if (node->data.unary.op == UNARY_ADDR_OF)
+        {
+            fprintf(out, "(&");
+            emit_expression(node->data.unary.operand, out);
+            fprintf(out, ")");
+        }
+        else if (node->data.unary.op == UNARY_NOT)
         {
             fprintf(out, "!(");
             emit_expression(node->data.unary.operand, out);
@@ -880,6 +948,12 @@ static void emit_expression(ASTNode *node, FILE *out)
             {
                 emit_expression(arg, out);
             }
+            else if (src_type && src_type->kind == TYPE_POINTER)
+            {
+                fprintf(out, "quasar_ptr_to_string(");
+                emit_expression(arg, out);
+                fprintf(out, ")");
+            }
             else
             {
                 fprintf(out, "quasar_to_string(");
@@ -979,6 +1053,24 @@ static void emit_expression(ASTNode *node, FILE *out)
                 node->data.enum_access.variant_name);
         break;
     }
+    case AST_NULL:
+    {
+        fprintf(out, "NULL");
+        break;
+    }
+    case AST_CAST:
+    {
+        fprintf(out, "((%s)(", type_to_c_string(node->data.cast.target));
+        emit_expression(node->data.cast.expr, out);
+        fprintf(out, "))");
+        break;
+    }
+    case AST_ARROW_ACCESS:
+    {
+        emit_expression(node->data.arrow_access.base, out);
+        fprintf(out, "->%s", node->data.arrow_access.field_name);
+        break;
+    }
 
     default:
         break;
@@ -1029,5 +1121,12 @@ static void emit_runtime_helpers(FILE *out)
     fprintf(out, "        for (int i = 0; i < n; i++) strcat(result, s);\n");
     fprintf(out, "    }\n");
     fprintf(out, "    return result;\n");
+    fprintf(out, "}\n\n");
+
+    /* pointer -> string (debug formatting) */
+    fprintf(out, "char *quasar_ptr_to_string(void *p) {\n");
+    fprintf(out, "    char buffer[32];\n");
+    fprintf(out, "    snprintf(buffer, sizeof(buffer), \"%%p\", p);\n");
+    fprintf(out, "    return strdup(buffer);\n");
     fprintf(out, "}\n\n");
 }

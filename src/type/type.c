@@ -9,6 +9,7 @@ static Type prim_string = {.kind = TYPE_PRIMITIVE, .as.primitive = TYPE_STRING};
 static Type prim_char = {.kind = TYPE_PRIMITIVE, .as.primitive = TYPE_CHAR};
 static Type prim_bool = {.kind = TYPE_PRIMITIVE, .as.primitive = TYPE_BOOL};
 static Type prim_void = {.kind = TYPE_PRIMITIVE, .as.primitive = TYPE_VOID};
+static Type null_type = {.kind = TYPE_NULL};
 
 Type *type_primitive(VarType prim)
 {
@@ -68,11 +69,21 @@ bool type_equal(Type *a, Type *b)
     {
         return strcmp(a->as.enum_def.name, b->as.enum_def.name) == 0;
     }
+    if (a->kind == TYPE_POINTER)
+    {
+        return type_equal(a->as.pointer.element, b->as.pointer.element);
+    }
+    if (a->kind == TYPE_NULL)
+    {
+        return b->kind == TYPE_NULL;
+    }
     return false;
 }
 
 const char *type_to_string(Type *t)
 {
+    static char bufs[8][64];
+    static int idx = 0;
     if (!t)
         return "unknown";
     if (t->kind == TYPE_PRIMITIVE)
@@ -97,25 +108,31 @@ const char *type_to_string(Type *t)
     }
     if (t->kind == TYPE_ARRAY)
     {
-        static char buf[64];
-        snprintf(buf, sizeof(buf), "%s[%d]",
-                 type_to_string(t->as.array.element),
-                 t->as.array.size);
-        return buf;
+        idx = (idx + 1) % 8;
+        const char *inner = type_to_string(t->as.array.element);
+        snprintf(bufs[idx], 64, "%s[%d]", inner, t->as.array.size);
+        return bufs[idx];
+    }
+    if (t->kind == TYPE_POINTER)
+    {
+        idx = (idx + 1) % 8;
+        const char *inner = type_to_string(t->as.pointer.element);
+        snprintf(bufs[idx], 64, "%s*", inner);
+        return bufs[idx];
     }
     if (t->kind == TYPE_STRUCT)
-    {
         return t->as.struct_def.name;
-    }
     if (t->kind == TYPE_ENUM)
-    {
         return t->as.enum_def.name;
-    }
+    if (t->kind == TYPE_NULL)
+        return "null";
     return "unknown";
 }
 
 const char *type_to_c_string(Type *t)
 {
+    static char bufs[8][64];
+    static int idx = 0;
     if (!t)
         return "void*";
     if (t->kind == TYPE_PRIMITIVE)
@@ -139,20 +156,22 @@ const char *type_to_c_string(Type *t)
         }
     }
     if (t->kind == TYPE_ARRAY)
-    {
         return type_to_c_string(t->as.array.element);
+    if (t->kind == TYPE_POINTER)
+    {
+        idx = (idx + 1) % 8;
+        const char *inner = type_to_c_string(t->as.pointer.element);
+        snprintf(bufs[idx], 64, "%s*", inner);
+        return bufs[idx];
     }
     if (t->kind == TYPE_STRUCT)
-    {
         return t->as.struct_def.name;
-    }
     if (t->kind == TYPE_ENUM)
-    {
         return t->as.enum_def.name;
-    }
+    if (t->kind == TYPE_NULL)
+        return "void*";
     return "void*";
 }
-
 Type *type_struct(const char *name)
 {
     Type *t = malloc(sizeof(Type));
@@ -224,4 +243,19 @@ int type_enum_get_value(Type *enum_type, const char *variant_name)
         }
     }
     return -1; /* Not found */
+}
+
+Type *type_null(void)
+{
+    return &null_type;
+}
+
+Type *type_pointer(Type *element)
+{
+    Type *t = malloc(sizeof(Type));
+    if (!t)
+        return NULL;
+    t->kind = TYPE_POINTER;
+    t->as.pointer.element = element;
+    return t;
 }

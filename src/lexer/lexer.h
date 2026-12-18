@@ -79,6 +79,9 @@ typedef enum
     QTOKEN_STRUCT,
     QTOKEN_DOT,
     QTOKEN_ENUM,
+    QTOKEN_AMP,  // single &
+    QTOKEN_NULL, // null keyword
+    QTOKEN_CAST,
     QTOKEN_UNKNOWN
 } QTokenType;
 

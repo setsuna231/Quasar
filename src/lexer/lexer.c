@@ -73,6 +73,10 @@ static QTokenType check_keyword(const char *word)
         return QTOKEN_STRUCT;
     if (strcmp(word, "enum") == 0)
         return QTOKEN_ENUM;
+    if (strcmp(word, "null") == 0)
+        return QTOKEN_NULL;
+    if (strcmp(word, "cast") == 0)
+        return QTOKEN_CAST;
     return QTOKEN_UNKNOWN; // not a keyword, to identify err
 }
 
@@ -621,8 +625,7 @@ Token get_next_token(const char *source, int *pos)
         }
         else
         {
-            // bitwise & not yet supported
-            Token t = {.type = QTOKEN_UNKNOWN, .value = 0, .str = NULL};
+            Token t = {.type = QTOKEN_AMP, .value = 0, .str = NULL};
             return t;
         }
     case '|':

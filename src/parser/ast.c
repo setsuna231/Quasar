@@ -550,6 +550,42 @@ ASTNode *make_member_access(ASTNode *base, const char *field_name, Type *field_t
     return node;
 }
 
+// for pointers
+ASTNode *make_arrow_access(ASTNode *base, const char *field_name, Type *field_type)
+{
+    ASTNode *node = malloc(sizeof(ASTNode));
+    if (!node)
+        return NULL;
+    node->type = AST_ARROW_ACCESS;
+    node->varType = field_type;
+    node->data.arrow_access.base = base;
+    node->data.arrow_access.field_name = strdup(field_name);
+    node->data.arrow_access.field_type = field_type;
+    return node;
+}
+
+ASTNode *make_null(void)
+{
+    ASTNode *node = malloc(sizeof(ASTNode));
+    if (!node)
+        return NULL;
+    node->type = AST_NULL;
+    node->varType = type_null();
+    return node;
+}
+
+ASTNode *make_cast(ASTNode *expr, Type *target)
+{
+    ASTNode *node = malloc(sizeof(ASTNode));
+    if (!node)
+        return NULL;
+    node->type = AST_CAST;
+    node->varType = target;
+    node->data.cast.expr = expr;
+    node->data.cast.target = target;
+    return node;
+}
+
 // for enums
 ASTNode *make_enum_def(const char *name, Type *type)
 {
@@ -695,7 +731,6 @@ void free_ast(ASTNode *node)
         free(node->data.func_call.args);
         break;
 
-    /* NEW ARRAY CASES */
     case AST_ARRAY_LITERAL:
         for (int i = 0; i < node->data.array_literal.count; i++)
             free_ast(node->data.array_literal.elements[i]);
@@ -706,7 +741,6 @@ void free_ast(ASTNode *node)
         free_ast(node->data.array_access.index);
         break;
 
-    /* NEW STRUCT CASES */
     case AST_STRUCT_DEF:
         free(node->data.struct_def.name);
         break;
@@ -715,7 +749,6 @@ void free_ast(ASTNode *node)
         free(node->data.member_access.field_name);
         break;
 
-    /* NEW ENUM CASES */
     case AST_ENUM_DEF:
         free(node->data.enum_def.name);
         break;
@@ -724,6 +757,15 @@ void free_ast(ASTNode *node)
         free(node->data.enum_access.variant_name);
         break;
 
+    case AST_ARROW_ACCESS:
+        free_ast(node->data.arrow_access.base);
+        free(node->data.arrow_access.field_name);
+        break;
+    case AST_NULL:
+        break;
+    case AST_CAST:
+        free_ast(node->data.cast.expr);
+        break;
     default:
         break;
     }

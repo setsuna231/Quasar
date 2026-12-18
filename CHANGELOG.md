@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Nothing yet.
 
+## [v1.4.0] - 2026-12-18
+### Added
+- Pointer types: `T*`, `T**`, multi-level pointers.
+- Address-of operator `&x` (lvalue-only, compile-time checked).
+- Dereference operator `*p`, and double dereference `**pp` (via `QTOKEN_POWER` disambiguation).
+- Arrow operator `ptr->field` for pointer-to-struct access.
+- `null` keyword literal, assignable to any pointer type.
+- `cast(expr, Type)` builtin for pointer reinterpretation only.
+- `void*` with implicit `T* → void*` upcast and explicit `void* → T*` via `cast()`.
+- Pointer arithmetic: `ptr ± int`, `int + ptr`, `ptr - ptr` (same element type).
+- Pointer indexing: `p[i]` = `*(p + i)`.
+- `to_bool(pointer)` for explicit null truthiness.
+- `to_string(pointer)` via new `quasar_ptr_to_string` runtime helper (`%p` formatting).
+- Self-referential structs (`struct Node { next : Node*; }`) via pre-registered struct type and `struct Name*` emission in C.
+- `parse_type()` now used in `parse_struct_def` — array, enum, and pointer fields all work.
+### Fixed
+- `check_assignment_op` accepts deref and arrow access as LHS.
+- `parse_struct_def` no longer rejects array or pointer fields.
+### Notes
+- Pointer ordering comparisons (`p < q`, etc.) intentionally rejected.
+- Implicit pointer truthiness (`if (p)`) rejected — use `if (p != null)`.
+- Pointer↔int casts (`cast(p, int)`, `to_int(p)`) rejected in v1.4.
+- Function pointers, pointer-to-array (`T[N]*`), array-of-pointers deferred.
+- Windows builds require `-fuse-ld=lld` (GNU ld 2.47 PE-linking bug).
+
 ## [v1.3.1] - 2026-12-15
 ### Added
 - `parse_type()` helper — unified type parsing across all declarations (struct fields, function params/returns, let declarations).
